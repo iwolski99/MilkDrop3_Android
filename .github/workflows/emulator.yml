@@ -5,6 +5,9 @@ on:
   push:
     branches: [ emulator-test ]
 
+permissions:
+  contents: write
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -31,6 +34,10 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: python3 tools/emulator_test.py
-      - uses: actions/upload-artifact@v4
+      - name: Put the screenshots on the test-shots branch
         if: always()
-        with: { name: shots, path: shots }
+        run: |
+          cd shots && for f in *.png; do ffmpeg -v error -y -i "$f" -vf "scale='if(gt(iw,ih),1100,520)':-2" -q:v 4 "${f%.png}.jpg" && rm "$f"; done
+          git init -q -b test-shots && git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -qm "run ${{ github.run_id }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" test-shots
