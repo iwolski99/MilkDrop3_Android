@@ -144,7 +144,7 @@ class MainActivity : Activity() {
         setPadding(dp(14), dp(9), dp(14), dp(9)); gravity = Gravity.CENTER
         background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(if (on) Color.argb(190, 112, 92, 230) else Color.argb(40, 255, 255, 255)) }
         setOnClickListener { poke(); f() }
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(8), dp(8)) }
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, dp(4), dp(8), dp(4)) }
     }
     private fun ImageButton.tint(on: Boolean) = setColorFilter(if (on) accent else Color.WHITE)
 
@@ -292,7 +292,7 @@ class MainActivity : Activity() {
         if (currentFocus is EditText) { getSystemService(android.view.inputmethod.InputMethodManager::class.java)!!.hideSoftInputFromWindow(root.windowToken, 0); currentFocus?.clearFocus() }
         if (i < 0) { panel.visibility = View.GONE; poke(); hideBars(); return }
         lastTab = i; panel.visibility = View.VISIBLE; poke()
-        for ((k, n) in tabNames.withIndex()) tabRow.addView(chip(n, k == i) { openTab(k) }.apply { setPadding(dp(6), dp(9), dp(6), dp(9)); layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), dp(8)) } })
+        for ((k, n) in tabNames.withIndex()) tabRow.addView(chip(n, k == i) { openTab(k) }.apply { setPadding(dp(6), dp(9), dp(6), dp(9)); layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) } })
         body.addView(when (i) { 0 -> musicTab(); 1 -> presetTab(); 2 -> effectsTab(); else -> settingsTab() }, -1, -1)
     }
     private fun col() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -300,7 +300,7 @@ class MainActivity : Activity() {
 
     // ---- music
     private fun musicTab(): View = col().apply {
-        addView(wrapRow(listOf(chip("My music", Core.source == Source.FILES) { Core.use(Source.FILES); openTab(0) }, chip("Other apps", Core.source == Source.APPS) { listenApps() }, chip("Microphone", Core.source == Source.MIC) { listenMic() })))
+        addView(wrapRow(listOf(chip("My files", Core.source == Source.FILES) { Core.use(Source.FILES); openTab(0) }, chip("Other apps", Core.source == Source.APPS) { listenApps() }, chip("Microphone", Core.source == Source.MIC) { listenMic() })))
         if (Core.source != Source.FILES) {
             addView(label(if (Core.source == Source.APPS) "Play music in any app and the visuals follow it. Some apps don't allow this; if nothing moves, use the microphone." else "The visuals follow the sound around the phone. Nothing is recorded or saved, and it stops when you leave the app.", 13.5f, dim).apply { setPadding(dp(4), dp(10), dp(4), 0) })
             return@apply

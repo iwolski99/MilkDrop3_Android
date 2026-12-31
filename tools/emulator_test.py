@@ -17,7 +17,9 @@ def nodes():
         t, d, a, b, c, e = m.groups(); out.setdefault(d or t, ((int(a) + int(c)) // 2, (int(b) + int(e)) // 2))
     return out
 def tap(what):
-    if isinstance(what, str):
+    P = {"Music": (.17, .417), "Presets": (.39, .417), "Effects": (.61, .417), "Settings": (.83, .417), "Other apps": (.396, .466), "Microphone": (.648, .466), "Trippy": (.13, .466)}
+    if what in P: p = (int(w * P[what][0]), int(h * P[what][1]))
+    elif isinstance(what, str):
         p = nodes().get(what)
         if not p: print("NOT FOUND", what); return
     else: p = what
@@ -50,15 +52,16 @@ def show(): sh(f"input tap {mid[0]} {mid[1]}"); time.sleep(1)
 LIST, TUNE = (w * 42 // 341, h * 721 // 760), (w * 299 // 341, h * 721 // 760)          # the two buttons at the ends of the player card
 def panel(b): show(); tap(b); time.sleep(3)
 show(); shot("controls"); time.sleep(6); panel(LIST); shot("music")
-tap("Presets"); time.sleep(1.5); shot("presets"); tap("Effects"); time.sleep(1.5); shot("effects"); tap("Trippy"); time.sleep(2); tap("6-way"); time.sleep(2); shot("effects_kaleido")
+tap("Presets"); time.sleep(1.5); shot("presets"); tap("Effects"); time.sleep(1.5); shot("effects"); tap("Trippy"); time.sleep(3); sh(f"input swipe {w//4} {h*75//100} {w//4} {h*48//100} 400"); time.sleep(2); shot("effects_more")
 tap("Settings"); time.sleep(1.5); shot("settings"); tap(mid); time.sleep(1)
 for k in range(3): sh(f"input swipe {w*8//10} {h//3} {w*2//10} {h//3} 120"); time.sleep(4); shot("swipe")
 panel(TUNE); tap("Effects"); time.sleep(1); sh("settings put system user_rotation 1"); time.sleep(5); shot("land_panel"); sh(f"input tap {h//4} {w//2}"); time.sleep(1); shot("land_controls"); time.sleep(5); shot("land")
 sh("settings put system user_rotation 0"); time.sleep(3)
 sh("input keyevent HOME"); time.sleep(3); print("media:", re.findall(r"state=PlaybackState.*", sh("dumpsys media_session"))[:2]); sh("cmd statusbar expand-notifications"); time.sleep(2); shot("notification"); sh("cmd statusbar collapse")
 sh(f"am start -n {PKG}/.MainActivity"); time.sleep(5); shot("back"); panel(LIST); tap("Microphone"); time.sleep(4); shot("mic"); tap("Other apps"); time.sleep(3); shot("apps_ask")
+N = nodes(); print(list(N)[:20])
 for b in ("Start now", "Start", "Share screen", "Next"):
-    if b in nodes(): tap(b); time.sleep(4); break
+    if b in N: sh(f"input tap {N[b][0]} {N[b][1]}"); time.sleep(6); break
 shot("apps")
 log = adb("logcat", "-d").decode(errors="replace"); open("shots/log.txt", "w").write(log)
 print("\n".join(l for l in log.splitlines() if "FATAL" in l or "AndroidRuntime" in l or "Fatal signal" in l or "md3" in l.lower() and " E " in l)[:6000])
