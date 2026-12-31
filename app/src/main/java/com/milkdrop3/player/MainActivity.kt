@@ -442,6 +442,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(code: Int, res: Int, data: Intent?) {
         if (code == 3) {
             if (res != RESULT_OK || data == null) { say("Android needs that OK to share the sound"); return }
+            micWanted = false
             startForegroundService(Intent(this, PlayService::class.java).setAction("capture").putExtra("code", res).putExtra("data", data)); root.postDelayed({ if (tab == 0) openTab(0) }, 700); return
         }
         if (res != RESULT_OK || data == null) return

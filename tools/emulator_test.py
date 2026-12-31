@@ -59,9 +59,7 @@ panel(TUNE); tap("Effects"); time.sleep(1); sh("settings put system user_rotatio
 sh("settings put system user_rotation 0"); time.sleep(3)
 sh("input keyevent HOME"); time.sleep(3); print("media:", re.findall(r"state=PlaybackState.*", sh("dumpsys media_session"))[:2]); sh("cmd statusbar expand-notifications"); time.sleep(2); shot("notification"); sh("cmd statusbar collapse")
 sh(f"am start -n {PKG}/.MainActivity"); time.sleep(5); shot("back"); panel(LIST); tap("Microphone"); time.sleep(4); shot("mic"); tap((int(w * .37), int(h * .522))); time.sleep(4); shot("apps_ask")
-N = nodes(); print("BUTTONS", list(N)[:20])
-for b in ("Start now", "Start", "Share screen", "Next"):
-    if b in N: sh(f"input tap {N[b][0]} {N[b][1]}"); time.sleep(6); break
+sh(f"input tap {int(w * .765)} {int(h * .672)}"); time.sleep(8)
 shot("apps"); print(sh("dumpsys media_projection")[:300], sh("dumpsys activity services com.milkdrop3.player | grep -iE 'isForeground|types'")[:300]); sh("input keyevent HOME"); time.sleep(4); sh(f"am start -n {PKG}/.MainActivity"); time.sleep(6); shot("apps_back")
 log = adb("logcat", "-d").decode(errors="replace"); open("shots/log.txt", "w").write(log)
 print("\n".join(l for l in log.splitlines() if "FATAL" in l or "AndroidRuntime" in l or "Fatal signal" in l or "md3" in l.lower() and " E " in l)[:6000])
