@@ -12,7 +12,7 @@ def shot(name):
     global n; n += 1
     open(f"shots/{n:02d}_{name}.png", "wb").write(adb("exec-out", "screencap", "-p")); print("shot", name, "alive" if sh(f"pidof {PKG}").strip() else "DEAD")
 def nodes():
-    sh("uiautomator dump /sdcard/u.xml"); x = sh("cat /sdcard/u.xml"); out = {}
+    sh("rm -f /sdcard/u.xml"); print(sh("uiautomator dump /sdcard/u.xml")[:120].strip()); x = sh("cat /sdcard/u.xml"); out = {}
     for m in re.finditer(r'text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x):
         t, d, a, b, c, e = m.groups(); out.setdefault(d or t, ((int(a) + int(c)) // 2, (int(b) + int(e)) // 2))
     return out
@@ -37,7 +37,7 @@ files = [f for f in ("Test One.flac", "Test Two.mp3") if os.path.exists(f)] or [
 for f in files: adb("push", f, "/sdcard/Music/" + f)
 sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music"); sh("content call --uri content://media --method scan_volume --arg external_primary"); time.sleep(4)
 q = sh("content query --uri content://media/external/audio/media --projection _id:_display_name"); print(q)
-sh("settings put system accelerometer_rotation 0")
+sh("settings put system accelerometer_rotation 0"); sh("settings put secure immersive_mode_confirmations confirmed"); sh("settings put global hide_error_dialogs 1"); time.sleep(20)
 sh(f"am start -W -n {PKG}/.MainActivity"); time.sleep(12); shot("start")
 ids = {m[1]: m[0] for m in re.findall(r"_id=(\d+), _display_name=(.*)", q)}
 for f in files:

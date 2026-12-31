@@ -245,9 +245,9 @@ class MainActivity : Activity() {
             Native.status(st)
             val p = st[0].toInt(); if (p != lastPreset) { lastPreset = p; if (shown) refresh() }
             if (shown) {
-                stats.text = buildString { if (st[1] > 0) append("${st[1].roundToInt()} BPM  •  "); append("${st[2].roundToInt()} fps  •  ${minOf(st[3], st[4]).toInt()}p") }
+                put(stats, buildString { if (st[1] > 0) append("${st[1].roundToInt()} BPM  •  "); append("${st[2].roundToInt()} fps  •  ${minOf(st[3], st[4]).toInt()}p") })
                 val t = Core.now
-                if (t != null && !seeking && Core.source == Source.FILES) { val ms = Core.player.positionMs(); tNow.text = time(ms); tEnd.text = time(t.durMs); seek.progress = if (t.durMs > 0) (ms * 1000 / t.durMs).toInt().coerceIn(0, 1000) else 0 }
+                if (t != null && !seeking && Core.source == Source.FILES) { val ms = Core.player.positionMs(); put(tNow, time(ms)); put(tEnd, time(t.durMs)); val pr = if (t.durMs > 0) (ms * 1000 / t.durMs).toInt().coerceIn(0, 1000) else 0; if (seek.progress != pr) seek.progress = pr }
                 val active = Core.source != Source.FILES || Core.player.playing
                 if (active && tab < 0 && !seeking && System.currentTimeMillis() - lastTouch > 3500) fade(false)
             }
@@ -260,6 +260,7 @@ class MainActivity : Activity() {
             root.postDelayed(this, 250)
         }
     }
+    private fun put(v: TextView, t: String) { if (!TextUtils.equals(v.text, t)) v.text = t }          // unchanged text would still cost a layout
     private fun time(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
     private fun curPreset(): String? = Store.names.getOrNull(st[0].toInt())
 
