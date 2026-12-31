@@ -2,7 +2,10 @@
 #include "engine.h"
 #include "shaders.h"
 #include "beat.h"
+#include "neo_shaders.h"
+#include "breed.h"
 #include <GLES3/gl3.h>
+#include <EGL/egl.h>
 #include <projectM-4/projectM.h>
 #include <atomic>
 #include <map>
@@ -10,6 +13,12 @@
 #include <random>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
+#include <climits>
+#include <complex>
+#include <deque>
+#include <memory>
+#include <thread>
 #include <algorithm>
 
 namespace
@@ -24,18 +33,23 @@ namespace
             { "glitch", .35f }, { "mirror", 0.f }, { "mirrorSpin", .15f }, { "look", 0.f }, { "lookAmount", .8f }, { "lookOnDrops", 0.f }, { "rays", .30f }, { "raysLength", .60f }, { "flare", .30f },
             { "dof", .25f }, { "motionBlur", .20f }, { "holo", .15f }, { "post", 1.f },
             { "sync", 1.f }, { "syncBars", 8.f }, { "syncBlend", 3.f }, { "cutOnDrops", 1.f }, { "presetSeconds", 20.f }, { "lock", 0.f },
-            { "quality", 0.f }, { "fps", 60.f }, { "seed", 0.f } };
+            { "quality", 0.f }, { "fps", 60.f }, { "seed", 0.f },
+            // version 2. With "v2" at 0 none of this runs and the picture is made exactly as before
+            { "v2", 0.f }, { "neoMix", .35f }, { "neoSpeed", 1.f }, { "neoReact", 1.f }, { "neoReflect", .35f }, { "neoHue", 0.f }, { "neoHueSpeed", .25f }, { "neoEnabled", 32767.f }, { "neoQuality", 0.f },
+            { "mode3d", 0.f }, { "amount3d", 1.f }, { "speed3d", 1.f }, { "relief", .6f }, { "vj", 0.f }, { "evolveAuto", 0.f }, { "mutation", .45f } };
     } S;
     std::map<std::string, float> P;                       // this frame's copy
     float p(const char* k) { auto i = P.find(k); return i == P.end() ? 0.f : i->second; }
 
     // ------------------------------------------------------------------ presets
     struct Preset { std::string name, text; };
-    std::vector<Preset> g_presets;
+    std::deque<Preset> g_presets; std::mutex g_pmx;       // grows on the GL thread when presets are bred; names are read from others
+    int g_base = 0;                                       // presets that came with the app; the rest were bred here
     std::vector<unsigned char> g_mask;                    // guarded by S.mx
     std::vector<int> g_hist; int g_histPos = -1;
     int g_cur = -1;
-    std::atomic<int> g_reqStep{0}, g_reqShow{-1};
+    const int kNone = INT_MIN;
+    std::atomic<int> g_reqStep{0}, g_reqShow{kNone}, g_reqBreed{0};
     std::mt19937 g_rng{ 5489u };
     float Rand01() { return (g_rng() & 0xFFFFFF) / (float)0x1000000; }
 
@@ -48,8 +62,8 @@ namespace
 
     // ------------------------------------------------------------------ GL helpers
     struct RT { GLuint tex = 0, fbo = 0; int w = 0, h = 0; bool fresh = true; };
-    enum Fmt { F_SCENE, F_HDR, F_STAT, F_LDR };
-    bool g_hdrOk = true, g_halfOk = true, g_10Ok = true;
+    enum Fmt { F_SCENE, F_HDR, F_STAT, F_LDR, F_F32, F_RG32 };
+    bool g_hdrOk = true, g_halfOk = true, g_10Ok = true, g_f32Ok = true, g_rgOk = true, g_floatLinear = false;
 
     bool Alloc(RT& r, int w, int h, Fmt f)
     {
@@ -62,11 +76,13 @@ namespace
         glBindTexture(GL_TEXTURE_2D, r.tex);
         for (int pass = 0; pass < 2; pass++)
         {
-            bool& ok = f == F_HDR ? g_hdrOk : f == F_STAT ? g_halfOk : g_10Ok;
+            bool& ok = f == F_HDR ? g_hdrOk : f == F_STAT ? g_halfOk : f == F_F32 ? g_f32Ok : f == F_RG32 ? g_rgOk : g_10Ok;
             if (pass == 0 && (!ok || f == F_LDR)) continue;
             if (pass == 1) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
             else if (f == F_HDR) glTexImage2D(GL_TEXTURE_2D, 0, GL_R11F_G11F_B10F, w, h, 0, GL_RGB, GL_HALF_FLOAT, nullptr);
             else if (f == F_STAT) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+            else if (f == F_F32) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, w, h, 0, GL_RGBA, GL_FLOAT, nullptr);
+            else if (f == F_RG32) glTexImage2D(GL_TEXTURE_2D, 0, g_floatLinear ? GL_RG32F : GL_RG16F, w, h, 0, GL_RG, g_floatLinear ? GL_FLOAT : GL_HALF_FLOAT, nullptr);
             else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB10_A2, w, h, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, nullptr);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT);
@@ -143,22 +159,27 @@ namespace
 
     void OnPresetFail(const char* file, const char* msg, void*) { std::lock_guard<std::mutex> l(g_smx); g_st.error = msg ? msg : "preset failed"; }
 
+#include "neo.inl"
+
+    bool V2() { return p("v2") > .5f; }
+    int g_section = 1; float g_vjLevel = 1;                 // 0 calm, 1 groove, 2 build, 3 drop, 4 breakdown
+    bool Vj() { return V2() && p("vj") > .5f; }
+    int CurId() { return V2() && neo::g_cur ? -neo::g_cur : g_cur; }
+
+    void Remember(int i) { g_hist.resize(g_histPos + 1); g_hist.push_back(i); if (g_hist.size() > 200) g_hist.erase(g_hist.begin()); g_histPos = (int)g_hist.size() - 1; }
     void LoadPreset(int i, float blend, bool remember)
     {
-        if (!g_pm || i < 0 || i >= (int)g_presets.size()) return;
+        if (i < 0) { if (V2() && i >= -neo::kScenes) { neo::Go(-i, blend); g_presetSince = g_now; g_bars = 0; if (remember) Remember(i); } return; }       // a Neo scene
+        if (!g_pm || i >= (int)g_presets.size()) return;
+        if (V2()) neo::Go(0, blend);
         projectm_set_soft_cut_duration(g_pm, std::max(0.05f, blend));
         projectm_load_preset_data(g_pm, g_presets[i].text.c_str(), blend > 0.05f);
         g_cur = i; g_presetSince = g_now; g_bars = 0;
-        if (remember)
-        {
-            g_hist.resize(g_histPos + 1); g_hist.push_back(i);
-            if (g_hist.size() > 200) g_hist.erase(g_hist.begin());
-            g_histPos = (int)g_hist.size() - 1;
-        }
+        if (remember) Remember(i);
     }
     int PickRandom()
     {
-        std::vector<int> c; int n = (int)g_presets.size();
+        std::vector<int> c; int n = g_base;
         { std::lock_guard<std::mutex> l(S.mx); for (int i = 0; i < n; i++) if ((i >= (int)g_mask.size() || g_mask[i]) && i != g_cur) c.push_back(i); }
         if (c.empty()) return g_cur >= 0 ? g_cur : 0;
         for (int t = 0; t < 12; t++)                              // avoid what was on recently
@@ -169,7 +190,78 @@ namespace
         }
         return c[g_rng() % c.size()];
     }
-    void RandomPreset(float blend) { g_manual = false; LoadPreset(PickRandom(), blend, true); }
+    // ------------------------------------------------------------------ breeding (GL thread)
+    std::string g_dir; Breed::Taste g_taste; std::vector<int> g_liked; int g_born = 0, g_votes = 0; std::string g_mother, g_father;
+    std::string ShortName(const std::string& n0)
+    {
+        std::string n = n0; size_t c = n.find(" x "); if (n.compare(0, 5, "Bred ") == 0 && c != std::string::npos) { size_t s = n.find(' ', 5); if (s != std::string::npos && s < c) n = n.substr(s + 1, c - s - 1); }
+        size_t d = n.find(" - "); if (d != std::string::npos && d + 3 < n.size()) n = n.substr(d + 3);
+        std::string o; for (unsigned char ch : n) if (isalnum(ch) || ch == ' ' || ch == '-') o += (char)ch; if (o.size() > 24) o.resize(24); while (!o.empty() && (o.back() == ' ' || o.back() == '-')) o.pop_back(); return o.empty() ? "preset" : o;
+    }
+    int RandomLiked() { return g_liked.empty() ? -1 : g_liked[g_rng() % g_liked.size()]; }
+    int MakeChild(int mother)
+    {
+        if (mother < 0 && g_rng() % 100 < 55) mother = RandomLiked(); if (mother < 0) mother = PickRandom();
+        Breed::Genome a; if (!Breed::Parse(g_presets[mother].text, a)) return -1;
+        int tries = g_taste.seen >= 4 ? 6 : 1, dad = -1; float best = -1; Breed::Genome win;         // the child that best fits what was liked so far wins
+        for (int t = 0; t < tries; t++)
+        {
+            int f = -1; for (int k = 0; k < 6 && (f < 0 || f == mother); k++) { f = g_rng() % 100 < 35 ? RandomLiked() : -1; if (f < 0) f = PickRandom(); }
+            Breed::Genome b; if (f < 0 || !Breed::Parse(g_presets[f].text, b)) continue; bool m = false; Breed::Genome c = Breed::Cross(a, b, p("mutation"), g_rng, &m);
+            float ft[Breed::kFeatures]; Breed::Features(c, ft); float s = g_taste.Score(ft) + .15f * Rand01(); if (s > best) { best = s; win = c; dad = f; }
+        }
+        if (dad < 0) return -1;
+        char num[16]; snprintf(num, sizeof num, "%04d", ++g_born); g_mother = g_presets[mother].name; g_father = g_presets[dad].name;
+        Preset c{ std::string("Bred ") + num + " " + ShortName(g_mother) + " x " + ShortName(g_father), Breed::Write(win) };
+        std::lock_guard<std::mutex> l(g_pmx); g_presets.push_back(c); return (int)g_presets.size() - 1;
+    }
+    void SaveBred()
+    {
+        if (g_dir.empty()) return; auto put = [](FILE* f, unsigned v) { fwrite(&v, 4, 1, f); };
+        if (FILE* f = fopen((g_dir + "/liked.tmp").c_str(), "wb")) { put(f, (unsigned)g_liked.size()); for (int i : g_liked) for (const std::string* s : { &g_presets[i].name, &g_presets[i].text }) { put(f, (unsigned)s->size()); fwrite(s->data(), 1, s->size(), f); }
+            bool ok = !ferror(f); fclose(f); if (ok) rename((g_dir + "/liked.tmp").c_str(), (g_dir + "/liked.bin").c_str()); }
+        if (FILE* f = fopen((g_dir + "/taste.txt").c_str(), "w")) { fprintf(f, "%d %d %.6g", g_born, g_votes, g_taste.bias); for (float w : g_taste.w) fprintf(f, " %.6g", w); fclose(f); }
+    }
+    void SavePerf() { if (g_dir.empty()) return; if (FILE* f = fopen((g_dir + "/speed.txt").c_str(), "w")) { for (auto& q : neo::g_perf) fprintf(f, "%d %d ", q.level, q.cap); fclose(f); } neo::g_perfDirty = false; }
+    void Vote(bool like) { Breed::Genome g; if (g_cur < 0 || !Breed::Parse(g_presets[g_cur].text, g)) return; float f[Breed::kFeatures]; Breed::Features(g, f); g_taste.Learn(f, like); g_taste.seen = ++g_votes; }
+
+    // ------------------------------------------------------------------ what comes next
+    int PickNeo()
+    {
+        #define NB(i) (1u << ((i) - 1))
+        static const unsigned kSection[5] = { NB(7) | NB(9) | NB(5) | NB(2) | NB(11), 0x7FFF, NB(5) | NB(3) | NB(8) | NB(6) | NB(13) | NB(14), NB(1) | NB(3) | NB(4) | NB(6) | NB(10) | NB(12) | NB(13) | NB(15), NB(7) | NB(2) | NB(9) | NB(4) | NB(11) };
+        unsigned mask = (unsigned)p("neoEnabled"); std::vector<int> v;
+        for (int pass = 0; pass < 2 && v.empty(); pass++) for (int i = 1; i <= neo::kScenes; i++) if ((mask & NB(i)) && (pass || !Vj() || (kSection[g_section] & NB(i))) && i != neo::g_cur && neo::Ready(i) && neo::g_perf[i].level < 4) v.push_back(i);
+        return v.empty() ? 0 : v[g_rng() % v.size()];
+    }
+    void Pick3d()
+    {
+        std::vector<int> v; for (int i = 1; i <= neo::kModes; i++) if (i != neo::g_over3d && neo::g_perf[15 + i].level < 4) v.push_back(i);
+        int m = v.empty() ? -1 : v[g_rng() % v.size()]; neo::g_over3d = (int)p("mode3d") > neo::kModes || (Vj() && Rand01() < .35f) ? m : -1;
+    }
+    void RandomPreset(float blend)
+    {
+        g_manual = false;
+        if (V2())
+        {
+            float n = p("neoMix"); if (Vj()) n = std::max(n, g_section == 3 ? .65f : .4f);
+            if (Rand01() < n) if (int id = PickNeo()) { LoadPreset(-id, blend, true); return; }
+            int c = -1; if (p("evolveAuto") > .5f) c = MakeChild(g_cur); else if (!g_liked.empty() && Rand01() < .12f) c = RandomLiked();
+            if (c >= 0) { LoadPreset(c, blend, true); return; }
+        }
+        LoadPreset(PickRandom(), blend, true);
+    }
+    int Bars() { static const int b[5] = { 16, 8, 4, 4, 16 }; return Vj() ? b[g_section] : (int)p("syncBars"); }
+    void UpdateVj(bool tracker, bool drop)
+    {
+        static float fast = 0, slope = 0, peak = .2f; static double start = 0, since = 0; static int pending = -1; float e = g_bi.energy, before = fast, dt = g_dt;
+        fast += (e - fast) * (1 - expf(-dt / .9f)); slope += ((fast - before) / dt - slope) * (1 - expf(-dt / 2)); peak = std::max(fast, peak * expf(-dt / 90));
+        int s = g_section, want; double held = g_now - start; float bl = g_bi.beatPeriod > 0 ? g_bi.beatPeriod : .5f;
+        if (!tracker) want = 1; else if (drop) want = 3; else if (s == 3 && held < bl * 32) want = 3; else if (g_bi.breakdown) want = slope > .012f ? 2 : 4; else if (fast < peak * .45f) want = 0; else want = 1;
+        if (want != s) { if (want != pending) { pending = want; since = g_now; } if (want == 3 || g_now - since > 1.6) { g_section = want; start = g_now; pending = -1; if (Vj() && want != 3) Pick3d(); } } else pending = -1;
+        static const float lv[5] = { .35f, .85f, 1, 1.45f, .40f }; float t = 1; if (Vj()) { t = lv[g_section]; if (g_section == 2) t = std::min(1.35f, .6f + (float)(g_now - start) * .06f); }
+        if (Vj() || g_vjLevel != 1) { g_vjLevel += (t - g_vjLevel) * (1 - expf(-dt * (t > g_vjLevel ? 6.f : .8f))); if (!Vj() && fabsf(g_vjLevel - 1) < .01f) g_vjLevel = 1; }
+    }
 
     // ------------------------------------------------------------------ feed everything that has been *heard* since the last frame
     void PumpAudio(long long played)
@@ -217,7 +309,8 @@ namespace
     void UpdateBeat()
     {
         Beat::Info b = Beat::Get(); g_bi = b;
-        bool tracker = g_active && b.bpm > 0 && b.confidence > 0.12f && g_level > 0.02f;
+        bool tracker = g_active && b.bpm > 0 && b.confidence > 0.12f && g_level > 0.02f, dropNow = tracker && b.dropSeq != g_sDrop;
+        if (V2()) UpdateVj(tracker, dropNow); else { g_vjLevel = 1; g_section = 1; }
         g_beat *= expf(-g_dt * 5.5f);
         if (tracker)
         {
@@ -226,7 +319,7 @@ namespace
             if (b.snareSeq != g_sSnare) Q.snare = 1;
             if (b.dropSeq != g_sDrop)
             {
-                Q.drop = 1; g_drops++;
+                Q.drop = 1; g_drops++; if (V2()) Pick3d();
                 if ((int)p("mirror") == 6) { int m; do { m = (int)(Rand01() * 6) % 6; } while (m == Q.mirror); Q.mirror = m; }
                 if (p("lookOnDrops") > .5f) { int l; do { l = 1 + (int)(Rand01() * 7) % 7; } while (l == Q.look); Q.look = l; }
             }
@@ -236,18 +329,25 @@ namespace
         float t = std::min(1.f, std::max(0.f, (g_bass - .6f) * .7f)); Q.bassEnv += (t - Q.bassEnv) * (1 - expf(-g_dt * (t > Q.bassEnv ? 12.f : 3.f)));
 
         // ---- when to change the preset
-        bool locked = p("lock") > .5f || g_reqShow >= 0; float beatLen = b.beatPeriod > 0 ? b.beatPeriod : .5f;
+        bool locked = p("lock") > .5f || g_reqShow != kNone; float beatLen = b.beatPeriod > 0 ? b.beatPeriod : .5f;
         if (!locked && p("sync") > .5f && tracker)
         {
             static const float kBlend[] = { 0, 1, 2, 4, 8 };
             if (b.dropSeq != g_sDrop && p("cutOnDrops") > .5f) RandomPreset(0);
-            else if (b.barSeq != g_sBar && ++g_bars >= (int)p("syncBars")) RandomPreset(kBlend[std::max(0, std::min(4, (int)p("syncBlend")))] * beatLen);
+            else if (b.barSeq != g_sBar && ++g_bars >= Bars()) RandomPreset(kBlend[std::max(0, std::min(4, (int)p("syncBlend")))] * beatLen);
         }
         else if (!locked && g_now - g_presetSince > std::max(4.f, p("presetSeconds"))) RandomPreset(2.0f);
         g_sBeat = b.beatSeq; g_sBar = b.barSeq; g_sKick = b.kickSeq; g_sSnare = b.snareSeq; g_sDrop = b.dropSeq;
 
-        int step = g_reqStep.exchange(0), show = g_reqShow.exchange(-1);
-        if (show >= 0) { g_manual = true; LoadPreset(show, 0.6f, true); }
+        int step = g_reqStep.exchange(0), show = g_reqShow.exchange(kNone), br = g_reqBreed.exchange(0);
+        if (show != kNone) { g_manual = true; if (show == -100) { if (V2()) neo::Go(0, .6f); } else LoadPreset(show, 0.6f, true); }
+        if (br && V2())
+        {
+            if (br == 2 && neo::g_cur) { }                       // nothing to vote on: a Neo scene covers the preset
+            else if (br == 2 && g_cur >= 0) { Vote(true); if (g_cur >= g_base && std::find(g_liked.begin(), g_liked.end(), g_cur) == g_liked.end()) g_liked.push_back(g_cur); SaveBred(); }
+            else if (br == 4) { g_liked.erase(std::remove(g_liked.begin(), g_liked.end(), g_cur), g_liked.end()); SaveBred(); }
+            else { if (br == 3) Vote(false); int c = MakeChild(br == 3 ? -1 : g_cur); if (c >= 0) { g_manual = false; LoadPreset(c, 1.2f, true); } SaveBred(); }
+        }
         for (; step > 0; step--) { if (g_histPos + 1 < (int)g_hist.size()) LoadPreset(g_hist[++g_histPos], .5f, false); else RandomPreset(.5f); g_manual = false; }
         for (; step < 0; step++) if (g_histPos > 0) { LoadPreset(g_hist[--g_histPos], .5f, false); g_manual = true; }
     }
@@ -289,13 +389,13 @@ namespace
         g_w = w; g_h = h; projectm_set_window_size(g_pm, w, h); g_echoFresh = true;
     }
 
-    void Govern()
+    void Govern(bool mayScale)
     {
         g_frames++;
         double span = g_now - g_winStart;
         if (span < 1.0) return;
         g_fps = (float)(g_frames / span); g_frames = 0; g_winStart = g_now;
-        if (p("quality") > 0) return;
+        if (p("quality") > 0 || !mayScale) { g_slow = 0; return; }
         float target = std::min(60.f, p("fps"));
         g_slow = g_fps < target * .86f ? g_slow + 1 : std::max(0.f, g_slow - .5f);
         if (g_slow >= 3 && g_scale > .76f && g_now - g_scaleSince > 3) { g_failScale = g_scale; g_failAt = g_now; g_scale = std::max(.75f, g_scale * .86f); g_scaleSince = g_now; g_slow = 0; }
@@ -315,17 +415,30 @@ namespace Engine
             unsigned a = u32(); if (o + a > n) return false; std::string nm((const char*)d + o, a); o += a;
             unsigned b = u32(); if (o + b > n) return false; g_presets.push_back({ nm, std::string((const char*)d + o, b) }); o += b;
         }
-        return !g_presets.empty();
+        g_base = (int)g_presets.size(); return g_base > 0;
     }
     void SetMask(const std::vector<unsigned char>& m) { std::lock_guard<std::mutex> l(S.mx); g_mask = m; }
-    int PresetCount() { return (int)g_presets.size(); }
-    std::string PresetName(int i) { return i >= 0 && i < (int)g_presets.size() ? g_presets[i].name : ""; }
+    void SetDataDir(const std::string& d)
+    {
+        g_dir = d; std::vector<unsigned char> b;
+        if (FILE* f = fopen((d + "/liked.bin").c_str(), "rb")) { unsigned char t[4096]; size_t n; while ((n = fread(t, 1, sizeof t, f)) > 0) b.insert(b.end(), t, t + n); fclose(f); }
+        size_t o = 0; auto u32 = [&]() { unsigned v = 0; if (o + 4 <= b.size()) memcpy(&v, &b[o], 4); o += 4; return v; }; unsigned c = b.empty() ? 0 : u32();
+        for (unsigned i = 0; i < c && o < b.size(); i++) { Preset q; bool ok = true; for (std::string* s : { &q.name, &q.text }) { unsigned n = u32(); if (o + n > b.size()) { ok = false; break; } s->assign((char*)&b[0] + o, n); o += n; } if (!ok) break; g_presets.push_back(q); g_liked.push_back((int)g_presets.size() - 1); }
+        if (FILE* f = fopen((d + "/taste.txt").c_str(), "r")) { if (fscanf(f, "%d %d %f", &g_born, &g_votes, &g_taste.bias) == 3) for (float& w : g_taste.w) if (fscanf(f, "%f", &w) != 1) break; g_taste.seen = g_votes; fclose(f); }
+        if (FILE* f = fopen((d + "/speed.txt").c_str(), "r")) { for (auto& q : neo::g_perf) if (fscanf(f, "%d %d", &q.level, &q.cap) != 2) break; else { q.level = std::max(0, std::min(4, q.level)); q.cap = std::max(0, std::min(3, q.cap)); } fclose(f); }
+    }
+    int PresetCount() { return g_base; }
+    void BreedAction(int a) { g_reqBreed = a; }
+    void ResetSpeed() { for (auto& q : neo::g_perf) q = neo::Perf(); neo::g_perfDirty = true; }
+    int SceneLevel(int i) { return i >= 1 && i <= 20 ? neo::g_perf[i].level : 0; }
+    std::string PresetName(int i) { std::lock_guard<std::mutex> l(g_pmx); return i >= 0 && i < (int)g_presets.size() ? g_presets[i].name : ""; }
 
     void ContextCreated()
     {
+        neo::Forget();
         g_pm = nullptr;                                         // everything from the old context died with it
         for (RT* r : { &scene, &half_, &q1, &q2, &e1, &e2, &ray1, &ray2, &st1, &st2, &dof1, &dof2, &out_, &echo[0], &echo[1], &mini, &miniO, &stat[0], &stat[1], &statO[0], &statO[1], &trip }) *r = RT();
-        g_pbo = 0; g_fence = nullptr; g_err.clear(); g_w = g_h = 0; g_echoFresh = true; g_hdrOk = g_halfOk = g_10Ok = true;
+        g_pbo = 0; g_fence = nullptr; g_err.clear(); g_w = g_h = 0; g_echoFresh = true; g_hdrOk = g_halfOk = g_10Ok = g_f32Ok = g_rgOk = true; const char* ext = (const char*)glGetString(GL_EXTENSIONS); g_floatLinear = ext && strstr(ext, "GL_OES_texture_float_linear");
         glGenVertexArrays(1, &g_vao);
         Make(pCopy, "copy", kCopy); Make(pBlur, "blur", kBlur); Make(pBright, "bright", kBright); Make(pStat, "stat", kStat); Make(pRays, "rays", kRays);
         Make(pStreak, "streak", kStreak); Make(pEcho, "echo", kEcho); Make(pOut, "out", kOut); Make(pFinal, "final", kFinal);
@@ -354,7 +467,7 @@ namespace Engine
         }
     }
     void SetParam(const std::string& k, float v) { std::lock_guard<std::mutex> l(S.mx); S.v[k] = v; }
-    void Next() { g_reqStep++; } void Prev() { g_reqStep--; } void Show(int i) { g_reqShow = i; }
+    void Next() { g_reqStep++; } void Prev() { g_reqStep--; } void Show(int i) { g_reqShow = i; }                   // 0.. a preset, -1..-15 a Neo scene, -100 back to presets
 
     void Frame(double now, long long played, unsigned fbo)
     {
@@ -374,9 +487,23 @@ namespace Engine
         projectm_set_frame_time(g_pm, now);
         int w = g_w, h = g_h; if (!Alloc(scene, w, h, F_SCENE)) return;
 
+        // ---- version 2 switched on or off
+        bool v2 = V2(), draw = true; static bool was2 = false;
+        if (v2 && !neo::g_started) neo::Start();
+        if (!v2 && was2) { neo::Reset(); neo::FreeMemory(); if (g_cur >= g_base) LoadPreset(PickRandom(), .5f, true); }
+        was2 = v2;
+        if (v2)
+        {
+            auto& n = neo::g_n; n.speed = p("neoSpeed"); n.react = p("neoReact"); n.reflect = p("neoReflect"); n.hue = p("neoHue"); n.hueSpeed = p("neoHueSpeed"); n.amount3d = p("amount3d"); n.relief = p("relief"); n.speed3d = p("speed3d"); n.mode3d = (int)p("mode3d");
+            auto& d = neo::g_d; d.now = fmod(now, 100000.0); d.dt = g_dt; d.bass = Q.bassEnv; d.kick = Q.kick * g_vjLevel; d.snare = Q.snare * g_vjLevel; d.drop = Q.drop; d.mid = std::min(1.f, std::max(0.f, (g_mid - .6f) * .6f)); d.treb = std::min(1.f, std::max(0.f, (g_treb - .6f) * .6f)); d.energy = g_bi.energy;
+            neo::Drive();
+            // behind a Neo scene the preset is only seen in reflections: draw it now and then, or not at all when power is short
+            static int nth = 0; if (neo::Covered()) draw = p("neoReflect") > .01f && neo::g_perf[neo::g_shown].level <= 1 && ++nth % 4 == 0;
+        }
+
         // ---- trip layer goes into the feedback picture, so the preset warps and smears it
         int tm = (int)p("tripMode"); if (tm == 4) tm = 1 + ((int)(now / 45)) % 3;
-        if (tm >= 1 && tm <= 3 && p("tripAmount") > .001f && pTrip[tm - 1].id && Alloc(trip, w / 3, h / 3, F_LDR))
+        if (draw && tm >= 1 && tm <= 3 && p("tripAmount") > .001f && pTrip[tm - 1].id && Alloc(trip, w / 3, h / 3, F_LDR))
         {
             glBindVertexArray(g_vao); glDisable(GL_BLEND); Prog& t = pTrip[tm - 1]; Use(t);
             U(t, 0, (float)fmod(now * p("tripSpeed"), 1000.0), g_bass, g_mid, g_treb); U(t, 1, g_beat, (float)fmod(now * .015, 1.0), (float)w / h, p("tripAmount") * .20f);
@@ -385,25 +512,26 @@ namespace Engine
             projectm_opengl_burn_texture(g_pm, trip.tex, 0, 0, w, h);
             glDisable(GL_BLEND);
         }
-        projectm_opengl_render_frame_fbo(g_pm, scene.fbo);
+        if (draw) projectm_opengl_render_frame_fbo(g_pm, scene.fbo);
 
         glBindVertexArray(g_vao);
         glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST); glColorMask(1, 1, 1, 1);
         for (int i = 0; i < 8; i++) glBindSampler(i, 0);
-        GLuint st = Measure(scene, mini, stat, g_stat); ReadBack();
+        const RT* src = v2 ? neo::Process(scene) : &scene;
+        GLuint st = Measure(*src, mini, stat, g_stat); ReadBack();
         // a preset that is stuck on black or solid white: move on (never when it was picked by hand)
         static double badSince = 0; bool bad = g_presetAvg < .012f || g_presetAvg > .97f;
-        if (!bad || g_level < .05f || g_manual || p("lock") > .5f) { badSince = now; if (!bad) g_blackTries = 0; }
+        if (!bad || (v2 && neo::g_cur) || g_level < .05f || g_manual || p("lock") > .5f) { badSince = now; if (!bad) g_blackTries = 0; }
         else if (now - badSince > 3 && now - g_presetSince > 3 && g_blackTries < 4) { g_blackTries++; badSince = now; RandomPreset(.5f); }
 
-        const RT* res = &scene;
+        const RT* res = src;
         if (p("post") > .5f && pFinal.id)
         {
             bool wb = p("bloom") > .001f, wr = p("rays") > .001f && st, wf = p("flare") > .001f, wd = p("dof") > .001f;
             if (wb || wr || wf)
             {
                 Alloc(half_, w / 2, h / 2, F_HDR); Alloc(q1, w / 4, h / 4, F_HDR); Alloc(q2, w / 4, h / 4, F_HDR);
-                Use(pBright); U(pBright, 0, .5f / w, .5f / h); U(pBright, 1, p("threshold"), .28f); Tex(0, scene.tex); Draw(half_); Copy(half_, q1);
+                Use(pBright); U(pBright, 0, .5f / w, .5f / h); U(pBright, 1, p("threshold"), .28f); Tex(0, src->tex); Draw(half_); Copy(half_, q1);
             }
             if (wr)
             {
@@ -416,16 +544,16 @@ namespace Engine
                 Use(pStreak); U(pStreak, 0, .0055f * a, 1); Tex(0, q1.tex); Draw(st1); U(pStreak, 0, .024f * a, 0); Tex(0, st1.tex); Draw(st2);
             }
             if (wb) { Alloc(e1, w / 8, h / 8, F_HDR); Alloc(e2, w / 8, h / 8, F_HDR); Blur(q1, q2, 1); Blur(q1, q2, 2); Copy(q1, e1); Blur(e1, e2, 1.5f); Blur(e1, e2, 3); }
-            if (wd) { Alloc(dof1, w / 3, h / 3, F_HDR); Alloc(dof2, w / 3, h / 3, F_HDR); Copy(scene, dof1); Blur(dof1, dof2, 1); Blur(dof1, dof2, 1.8f); }
+            if (wd) { Alloc(dof1, w / 3, h / 3, F_HDR); Alloc(dof2, w / 3, h / 3, F_HDR); Copy(*src, dof1); Blur(dof1, dof2, 1); Blur(dof1, dof2, 1.8f); }
 
             Alloc(out_, w, h, F_HDR);
-            float br = p("beatReact"), tt = (float)fmod(now, 1000.0); int mir = (int)p("mirror"); if (mir == 6) mir = Q.mirror;
+            float br = p("beatReact") * g_vjLevel, tt = (float)fmod(now, 1000.0); int mir = (int)p("mirror"); if (mir == 6) mir = Q.mirror;
             float mc = mir >= 3 ? 3.f : (float)mir, seg = mir == 4 ? 8.f : mir == 5 ? 12.f : 6.f; int look = p("lookOnDrops") > .5f ? Q.look : (int)p("look"); if (p("lookOnDrops") > .5f && !look) look = (int)p("look");
             Prog& f = pFinal; Use(f);
-            Tex(0, scene.tex); Tex(1, q1.tex); Tex(2, e1.tex); Tex(3, ray2.tex); Tex(4, st2.tex); Tex(5, dof1.tex); Tex(6, st);
+            Tex(0, src->tex); Tex(1, q1.tex); Tex(2, e1.tex); Tex(3, ray2.tex); Tex(4, st2.tex); Tex(5, dof1.tex); Tex(6, st);
             U(f, 0, wb ? p("bloom") : 0, p("chroma"), p("vignette"), p("exposure")); U(f, 1, tt, g_beat, p("saturation"), p("grain")); U(f, 2, (float)w / h, 0, br, Q.drop * br);
             U(f, 3, p("punch") * .07f * Q.kick * br, p("shake") * .012f * Q.kick * br * cosf(Q.ang), p("shake") * .012f * Q.kick * br * sinf(Q.ang), p("liquid") * (.35f + Q.bassEnv));
-            U(f, 4, mc, seg, tt * p("mirrorSpin") * .5f, p("glitch") * std::min(1.f, Q.snare + Q.drop * .8f)); U(f, 5, (float)look, look ? p("lookAmount") : 0);
+            U(f, 4, mc, seg, tt * p("mirrorSpin") * .5f, p("glitch") * g_vjLevel * std::min(1.f, Q.snare + Q.drop * .8f)); U(f, 5, (float)look, look ? p("lookAmount") : 0);
             U(f, 6, wr ? p("rays") : 0, wf ? p("flare") * (.40f + .35f * Q.kick * br + 1.5f * Q.drop * br) : 0, wd ? p("dof") : 0, p("holo")); U(f, 7, 0, 0, 2.f / w, 2.f / h);
             Draw(out_); res = &out_;
 
@@ -444,9 +572,16 @@ namespace Engine
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glBindVertexArray(0); glActiveTexture(GL_TEXTURE0);
 
-        Govern();
+        int key = v2 ? neo::Key() : 0; Govern(key == 0);
+        if (v2)
+        {
+            static double last = 0; neo::Protect((float)(now - last)); last = now;
+            if (key && neo::g_perf[key].level == 4 && !g_manual && p("neoQuality") <= 0 && p("lock") < .5f) { if (key <= 15) LoadPreset(PickRandom(), .5f, true); else if (neo::g_over3d > 0) Pick3d(); }     // more than this phone can do smoothly
+            static double saved = 0; if (neo::g_perfDirty && now - saved > 8) { saved = now; SavePerf(); }
+        }
         std::lock_guard<std::mutex> l(g_smx);
         g_st.preset = g_cur; g_st.bpm = g_active && g_level > .02f && g_bi.confidence > .12f ? g_bi.bpm : 0; g_st.fps = g_fps; g_st.w = w; g_st.h = h; g_st.avg = g_presetAvg; g_st.mirror = Q.mirror; g_st.look = Q.look; g_st.drops = g_drops;
+        g_st.scene = v2 ? neo::g_cur : 0; g_st.mode3d = v2 ? neo::Current3d() : 0; g_st.section = Vj() ? g_section : -1; g_st.level = key ? neo::g_perf[key].level : -1; g_st.pending = v2 ? neo::Pending() : 0; g_st.bred = g_cur >= g_base; g_st.liked = std::find(g_liked.begin(), g_liked.end(), g_cur) != g_liked.end(); g_st.votes = g_votes; g_st.likes = (int)g_liked.size(); g_st.nh = key ? std::min(neo::g_cur ? neo::r_neo.w : neo::r_3d.w, neo::g_cur ? neo::r_neo.h : neo::r_3d.h) : 0; g_st.mother = g_mother; g_st.father = g_father;
     }
     Status GetStatus() { std::lock_guard<std::mutex> l(g_smx); return g_st; }
     void Shutdown() { if (g_pm) projectm_destroy(g_pm); g_pm = nullptr; }

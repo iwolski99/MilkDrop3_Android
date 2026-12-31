@@ -16,6 +16,11 @@ object Native {
     external fun next()
     external fun prev()
     external fun show(i: Int)
-    external fun status(out: FloatArray)   // preset, bpm, fps, w, h, mirror, look, drops
+    external fun setDataDir(dir: String)
+    external fun breed(action: Int)        // 1 breed, 2 like, 3 skip, 4 forget
+    external fun resetSpeed()
+    external fun sceneLevel(i: Int): Int   // 0 sharpest .. 4 too heavy for this phone
+    /** preset, bpm, fps, w, h, mirror, look, drops, scene, 3D shape, part of song, level, shaders left, votes, likes, scene height, bred, liked */
+    external fun status(out: FloatArray)
     external fun error(): ByteArray
 }

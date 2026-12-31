@@ -68,8 +68,10 @@ class MainActivity : Activity() {
     private lateinit var bLoop: ImageButton
     private lateinit var bLock: ImageButton
     private lateinit var bHeart: ImageButton
+    private lateinit var bHide: ImageButton
+    private lateinit var bV2: TextView
     private lateinit var transport: List<View>
-    private val st = FloatArray(8)
+    private val st = FloatArray(18)
     private var tab = -1
     private var seeking = false
     private var lastTouch = 0L
@@ -154,11 +156,17 @@ class MainActivity : Activity() {
         // ---- top: preset
         presetName = one(label("", 13.5f)); stats = one(label("", 11f, dim))
         bLock = icon(R.drawable.ic_lock_open, "Keep this preset") { Store.set("lock", if (Store.get("lock") > .5f) 0f else 1f); say(if (Store.get("lock") > .5f) "Staying on this preset" else "Presets change with the music"); refresh() }
-        bHeart = icon(R.drawable.ic_heart_off, "Favorite") { curPreset()?.let { if (!Store.favs.remove(it)) Store.favs.add(it); Store.saveMarks(); refresh() } }
+        bHeart = icon(R.drawable.ic_heart_off, "Favorite") {
+            if (st[16] > 0) { Native.breed(if (st[17] > 0) 4 else 2); say(if (st[17] > 0) "Removed from your liked ones" else "Liked. It can be a parent now."); root.postDelayed({ refresh() }, 200) }
+            else curPreset()?.let { if (!Store.favs.remove(it)) Store.favs.add(it); Store.saveMarks(); refresh() }
+        }
+        bHide = icon(R.drawable.ic_block, "Never show this again") { hidePreset() }
+        // the way back to version 1: tap the picture, tap this
+        bV2 = label("V2", 12.5f, bold = true).apply { gravity = Gravity.CENTER; contentDescription = "Version 2 on or off"; setOnClickListener { poke(); setV2(Store.get("v2") < .5f) }; layoutParams = LinearLayout.LayoutParams(dp(40), dp(28)).apply { setMargins(dp(4), 0, dp(6), 0) } }
         top = row().apply {
             background = glass(); setPadding(dp(16), dp(4), dp(4), dp(4))
             addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(presetName); addView(stats) }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(bHeart); addView(icon(R.drawable.ic_block, "Never show this preset") { hidePreset() }); addView(bLock)
+            addView(bV2); addView(bHeart); addView(bHide); addView(bLock)
         }
         ui.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
@@ -239,13 +247,16 @@ class MainActivity : Activity() {
     private fun say(t: String) { val n = ++sayN; toast.text = t; toast.animate().alpha(1f).setDuration(150).start(); root.postDelayed({ if (n == sayN) toast.animate().alpha(0f).setDuration(400).start() }, 2600) }
     override fun dispatchTouchEvent(e: MotionEvent): Boolean { if (shown) lastTouch = System.currentTimeMillis(); return super.dispatchTouchEvent(e) }
 
-    private var lastPreset = -2
+    private fun setV2(on: Boolean) {
+        Store.set("v2", if (on) 1f else 0f); say(if (on) "Version 2: Neo scenes, 3D and more" else "Version 1: just like before"); refresh(); if (tab >= 0) keepScroll { openTab(tab) }
+    }
+    private var lastPreset = -999
     private val tick = object : Runnable {
         override fun run() {
             Native.status(st)
-            val p = st[0].toInt(); if (p != lastPreset) { lastPreset = p; if (shown) refresh() }
+            val p = if (st[8] > 0) -st[8].toInt() else st[0].toInt(); if (p != lastPreset) { lastPreset = p; if (shown) refresh() }
             if (shown) {
-                put(stats, buildString { if (st[1] > 0) append("${st[1].roundToInt()} BPM  •  "); append("${st[2].roundToInt()} fps  •  ${minOf(st[3], st[4]).toInt()}p") })
+                put(stats, buildString { if (st[1] > 0) append("${st[1].roundToInt()} BPM  •  "); append("${st[2].roundToInt()} fps  •  ${(if (st[15] > 0) minOf(st[15], st[3], st[4]) else minOf(st[3], st[4])).toInt()}p"); if (st[9] > 0 && st[8] < 1) append("  •  3D"); if (st[10] >= 0) append("  •  ${sections[st[10].toInt().coerceIn(0, 4)]}") })
                 val t = Core.now
                 if (t != null && !seeking && Core.source == Source.FILES) { val ms = Core.player.positionMs(); put(tNow, time(ms)); put(tEnd, time(t.durMs)); val pr = if (t.durMs > 0) (ms * 1000 / t.durMs).toInt().coerceIn(0, 1000) else 0; if (seek.progress != pr) seek.progress = pr }
                 val active = Core.source != Source.FILES || Core.player.playing
@@ -262,12 +273,18 @@ class MainActivity : Activity() {
     }
     private fun put(v: TextView, t: String) { if (!TextUtils.equals(v.text, t)) v.text = t }          // unchanged text would still cost a layout
     private fun time(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
-    private fun curPreset(): String? = Store.names.getOrNull(st[0].toInt())
+    private fun curPreset(): String? = Store.names.getOrNull(st[0].toInt()) ?: if (st[0] >= Store.names.size) String(Native.presetName(st[0].toInt()), Charsets.UTF_8) else null
+    private val sections = arrayOf("calm", "groove", "build", "drop", "breakdown")
+    private val scenes = arrayOf("", "Infinity Cathedral", "Quaternion Julia", "Menger Cathedral", "Kleinian Temple", "Hyperbolic Garden", "4D Polytopes", "Liquid Ink", "Strange Attractors", "Living Coral",
+        "Hyperspace Palace", "Jeweled Gyroid", "Crystal Lattice", "Chrysanthemum", "Hyperbolic Portals", "Apollonian Mandala")
 
     private fun refresh() {
-        Native.status(st); val name = curPreset(); val files = Core.source == Source.FILES
-        presetName.text = name ?: ""
-        bHeart.setImageResource(if (name in Store.favs) R.drawable.ic_heart else R.drawable.ic_heart_off); bHeart.tint(name in Store.favs)
+        Native.status(st); val scene = st[8].toInt().coerceIn(0, 15); val bred = st[16] > 0; val name = curPreset(); val files = Core.source == Source.FILES
+        presetName.text = if (scene > 0) scenes[scene] else name ?: ""
+        val loved = if (bred) st[17] > 0 else name in Store.favs
+        bHeart.setImageResource(if (loved) R.drawable.ic_heart else R.drawable.ic_heart_off); bHeart.tint(loved); bHeart.visibility = if (scene > 0) View.GONE else View.VISIBLE; bHide.visibility = if (bred) View.GONE else View.VISIBLE
+        val v2 = Store.get("v2") > .5f; bV2.text = if (v2) "V2" else "V1"; bV2.setTextColor(if (v2) Color.WHITE else dim)
+        bV2.background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(if (v2) Color.argb(220, 112, 92, 230) else Color.argb(45, 255, 255, 255)) }
         val lk = Store.get("lock") > .5f; bLock.setImageResource(if (lk) R.drawable.ic_lock else R.drawable.ic_lock_open); bLock.tint(lk)
         for (x in transport) x.visibility = if (files) View.VISIBLE else View.GONE
         val t = Core.now
@@ -286,14 +303,14 @@ class MainActivity : Activity() {
     // ================================================================= tabs
     private var lastTab = 1
     private var list: ListView? = null
-    private val tabNames = arrayOf("Music", "Presets", "Effects", "Settings")
+    private val tabNames = arrayOf("Music", "Presets", "Neo", "Effects", "Settings")
     private fun openTab(i: Int) {
         tab = i; list = null; body.removeAllViews(); tabRow.removeAllViews()
         if (currentFocus is EditText) { getSystemService(android.view.inputmethod.InputMethodManager::class.java)!!.hideSoftInputFromWindow(root.windowToken, 0); currentFocus?.clearFocus() }
         if (i < 0) { panel.visibility = View.GONE; poke(); hideBars(); return }
         lastTab = i; panel.visibility = View.VISIBLE; poke()
-        for ((k, n) in tabNames.withIndex()) tabRow.addView(chip(n, k == i) { openTab(k) }.apply { setPadding(dp(6), dp(9), dp(6), dp(9)); layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) } })
-        body.addView(when (i) { 0 -> musicTab(); 1 -> presetTab(); 2 -> effectsTab(); else -> settingsTab() }, -1, -1)
+        for ((k, n) in tabNames.withIndex()) tabRow.addView(chip(n, k == i) { openTab(k) }.apply { setPadding(0, dp(9), 0, dp(9)); textSize = 12.5f; maxLines = 1; layoutParams = LinearLayout.LayoutParams(0, -2, if (n.length > 6) 1.2f else if (n.length < 4) .8f else 1f).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) } })
+        body.addView(when (i) { 0 -> musicTab(); 1 -> presetTab(); 2 -> neoTab(); 3 -> effectsTab(); else -> settingsTab() }, -1, -1)
     }
     private fun col() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun wrapRow(items: List<View>) = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row().apply { for (v in items) addView(v) }) }
@@ -351,7 +368,10 @@ class MainActivity : Activity() {
     private fun ask(t: String, v: String, f: (String) -> Unit) { val e = EditText(this).apply { setText(v); setSingleLine() }; AlertDialog.Builder(this).setTitle(t).setView(FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(e) }).setNegativeButton("Cancel", null).setPositiveButton("OK") { _, _ -> val s = e.text.toString().trim(); if (s.isNotEmpty()) f(s) }.show() }
 
     // ---- presets
-    private fun hidePreset() { val n = curPreset() ?: return; Store.hidden.add(n); Store.favs.remove(n); Store.saveMarks(); Native.next(); say("Hidden. You can bring it back in Presets."); refresh() }
+    private fun hidePreset() {
+        val s = st[8].toInt()
+        if (s > 0) { Store.set("neoEnabled", (Store.get("neoEnabled").toInt() and (1 shl (s - 1)).inv()).toFloat()); Native.next(); say("Hidden. Tick it again in the Neo tab."); refresh(); if (tab == 2) keepScroll { openTab(2) }; return }
+        val n = curPreset() ?: return; Store.hidden.add(n); Store.favs.remove(n); Store.saveMarks(); Native.next(); say("Hidden. You can bring it back in Presets."); refresh() }
     private var filter = 0
     private var query = ""
     private fun presetTab(): View = col().apply {
@@ -373,10 +393,44 @@ class MainActivity : Activity() {
                 override fun getItemId(p: Int) = p.toLong()
                 override fun getView(p: Int, c: View?, g: ViewGroup?): View = ((c as? TextView) ?: one(label("", 14f)).apply { setPadding(dp(8), dp(11), dp(24), dp(11)) }).apply { val i = idx[p]; val n = Store.names[i]; text = if (n in Store.favs) "♥  $n" else n; setTextColor(if (i == st[0].toInt()) accent else if (n in Store.hidden) dim else Color.WHITE) }
             }
-            setOnItemClickListener { _, _, p, _ -> poke(); if (filter == 2) { Store.hidden.remove(Store.names[idx[p]]); Store.saveMarks(); say("It's back in the mix"); openTab(1) } else { Native.show(idx[p]); st[0] = idx[p].toFloat(); (adapter as BaseAdapter).notifyDataSetChanged() } }
+            setOnItemClickListener { _, _, p, _ -> poke(); if (filter == 2) { Store.hidden.remove(Store.names[idx[p]]); Store.saveMarks(); say("It's back in the mix"); openTab(1) } else { Native.show(idx[p]); st[0] = idx[p].toFloat(); st[8] = 0f; (adapter as BaseAdapter).notifyDataSetChanged() } }
             val here = idx.indexOf(st[0].toInt()); if (here > 3) setSelection(here - 2)
         }, LinearLayout.LayoutParams(-1, 0, 1f))
     }
+
+    // ---- version 2
+    private fun neoTab(): View = ScrollView(this).apply { addView(col().apply {
+        val on = Store.get("v2") > .5f
+        addView(row().apply {
+            background = glass(18, 120); setPadding(dp(14), dp(10), dp(10), dp(10))
+            addView(col().apply { addView(label("Version 2", 15.5f, bold = true)); addView(label(if (on) "Neo scenes, 3D, Auto VJ and breeding are on" else "Off: the app runs exactly like version 1", 12f, dim)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(android.widget.Switch(context).apply { isChecked = on; contentDescription = "Version 2"; setOnCheckedChangeListener { _, b -> setV2(b) } })
+        })
+        if (!on) return@apply
+        if (st[12] > 0) addView(label("Still preparing ${st[12].toInt()} scenes. They join in as they get ready.", 12f, dim).apply { setPadding(dp(4), dp(8), 0, 0) })
+        addView(head("3D mode for every preset")); addView(choice0("mode3d", "Off", "Tunnel", "Planet", "Mirror room", "Fractal hall", "Landscape", "Auto") ); if (Store.get("mode3d") > .5f) { addView(slider("3D amount", "amount3d", 0f, 1f)); addView(slider("Speed", "speed3d", 0f, 2.5f)); addView(slider("Relief", "relief", 0f, 1f)) }
+        addView(head("Auto VJ")); addView(switch("Follow the song", "vj")); addView(label("Works out calm parts, builds and drops, and picks scenes, 3D and effect strength to match.", 12f, dim).apply { setPadding(dp(4), 0, dp(4), 0) })
+        addView(head("Breed presets"))
+        val bred = st[16] > 0
+        addView(wrapRow(listOf(chip("Breed", true) { Native.breed(1); again() }, chip("Like", false) { if (st[8] > 0) say("Like is for presets, not Neo scenes") else { Native.breed(2); say("Liked. More like that."); again() } }, chip("Skip", false) { Native.breed(3); say("Skipped. Here's another."); again() })))
+        addView(label(if (bred) "On now: ${curPreset() ?: ""}" else "Breed mixes the preset on screen with another one into something new. Like and Skip teach it your taste.", 12f, dim).apply { setPadding(dp(4), 0, dp(4), 0) })
+        if (st[13] > 0) addView(label("${st[13].toInt()} votes so far, ${st[14].toInt()} saved", 12f, dim).apply { setPadding(dp(4), dp(2), 0, 0) })
+        addView(switch("Always breed: every change is new", "evolveAuto")); addView(slider("Mutation", "mutation", 0f, 1f))
+        addView(head("Neo scenes")); addView(label("Tap to show one now. Ticked ones also come up by themselves.", 12f, dim).apply { setPadding(dp(4), 0, 0, dp(4)) })
+        for (i in 1..15) addView(row().apply {
+            setPadding(dp(4), dp(1), 0, dp(1)); val now = st[8].toInt() == i; val lv = Native.sceneLevel(i)
+            addView(label(scenes[i], 14f, if (now) accent else Color.WHITE).apply { setPadding(0, dp(9), 0, dp(9)); setOnClickListener { poke(); Native.show(-i); again() } }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (lv == 4) addView(label("too heavy", 11f, Color.rgb(255, 170, 120))) else if (lv >= 2) addView(label("eased", 11f, dim))
+            addView(android.widget.CheckBox(context).apply { contentDescription = scenes[i]; isChecked = Store.get("neoEnabled").toInt() shr (i - 1) and 1 == 1; setOnCheckedChangeListener { _, b -> poke(); val m = Store.get("neoEnabled").toInt(); Store.set("neoEnabled", (if (b) m or (1 shl (i - 1)) else m and (1 shl (i - 1)).inv()).toFloat()) } })
+        })
+        addView(chip("Back to presets", false) { Native.show(-100); again() })
+        addView(slider("How often", "neoMix", 0f, 1f)); addView(slider("Speed", "neoSpeed", 0f, 2.5f)); addView(slider("Music reaction", "neoReact", 0f, 2f)); addView(slider("Reflections", "neoReflect", 0f, 1f)); addView(slider("Palette", "neoHue", 0f, 1f)); addView(slider("Palette drift", "neoHueSpeed", 0f, 1f))
+        addView(head("Scene sharpness")); addView(choice("neoQuality", listOf("Auto", "540p", "720p"), listOf(0f, 540f, 720f)))
+        addView(label("Auto keeps the frame rate up: a scene that slows your phone gets easier to draw, and one that is still too heavy stops coming up by itself.", 12f, dim).apply { setPadding(dp(4), 0, dp(4), dp(6)) })
+        addView(chip("Measure all scenes again", false) { Native.resetSpeed(); say("Starting fresh"); again() })
+        addView(View(context), LinearLayout.LayoutParams(1, dp(16)))
+    }) }
+    private fun again() { root.postDelayed({ Native.status(st); refresh(); if (tab == 2) keepScroll { openTab(2) } }, 450) }
 
     // ---- effects and settings
     private fun head(t: String) = label(t.uppercase(), 11.5f, accent, true).apply { letterSpacing = .12f; setPadding(dp(4), dp(16), 0, dp(6)) }
@@ -408,6 +462,7 @@ class MainActivity : Activity() {
         addView(View(context), LinearLayout.LayoutParams(1, dp(16)))
     }) }
     private fun settingsTab(): View = ScrollView(this).apply { addView(col().apply {
+        addView(head("Version")); addView(wrapRow(listOf(chip("Version 1", Store.get("v2") < .5f) { setV2(false) }, chip("Version 2", Store.get("v2") > .5f) { setV2(true) })))
         addView(head("Preset changes")); addView(switch("Change with the music", "sync")); addView(label("Change every", 13f, dim)); addView(choice("syncBars", listOf("4 bars", "8 bars", "16 bars", "32 bars"), listOf(4f, 8f, 16f, 32f))); addView(switch("Hard cut on drops", "cutOnDrops"))
         addView(label("Blend over", 13f, dim)); addView(choice0("syncBlend", "Cut", "1 beat", "2 beats", "4 beats", "8 beats")); addView(slider("Without a beat (s)", "presetSeconds", 5f, 120f))
         addView(head("Picture quality")); addView(choice("quality", listOf("Auto", "540p", "720p", "1080p"), listOf(0f, 540f, 720f, 1080f))); addView(label("Auto aims for 720p and eases down to 540p if your phone needs it.", 12f, dim))

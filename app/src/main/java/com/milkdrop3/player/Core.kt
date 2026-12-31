@@ -44,7 +44,7 @@ object Core {
         if (ready) return
         ready = true; ctx = c.applicationContext
         val pack = ctx.assets.open("presets.bin").use { it.readBytes() }
-        Native.loadPack(pack)
+        Native.loadPack(pack); Native.setDataDir(ctx.filesDir.path)
         Store.names = Array(Native.presetCount()) { String(Native.presetName(it), Charsets.UTF_8) }
         Store.load(ctx); Store.pushMask()
         am = ctx.getSystemService(AudioManager::class.java)!!

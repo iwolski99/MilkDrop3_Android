@@ -10,6 +10,6 @@ set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_SYSTEM_PROJECTM_EVAL OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../projectm projectm)
 
-add_library(md3 SHARED engine.cpp beat.cpp jni.cpp)
+add_library(md3 SHARED engine.cpp beat.cpp breed.cpp jni.cpp)
 target_compile_options(md3 PRIVATE -O2 -ffast-math)
-target_link_libraries(md3 PRIVATE libprojectM::projectM GLESv3 android log)
+target_link_libraries(md3 PRIVATE libprojectM::projectM EGL GLESv3 android log)

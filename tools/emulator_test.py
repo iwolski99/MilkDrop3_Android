@@ -17,7 +17,7 @@ def nodes():
         t, d, a, b, c, e = m.groups(); out.setdefault(d or t, ((int(a) + int(c)) // 2, (int(b) + int(e)) // 2))
     return out
 def tap(what):
-    P = {"Music": (.17, .417), "Presets": (.39, .417), "Effects": (.61, .417), "Settings": (.83, .417), "Other apps": (.396, .466), "Microphone": (.648, .466), "Trippy": (.13, .466)}
+    P = {"Music": (.154, .417), "Presets": (.327, .417), "Neo": (.484, .417), "Effects": (.642, .417), "Settings": (.83, .417), "Microphone": (.648, .466), "V2": (.577, .092)}
     if what in P: p = (int(w * P[what][0]), int(h * P[what][1]))
     elif isinstance(what, str):
         p = nodes().get(what)
@@ -52,10 +52,14 @@ def show(): sh(f"input tap {mid[0]} {mid[1]}"); time.sleep(1)
 LIST, TUNE = (w * 42 // 341, h * 721 // 760), (w * 299 // 341, h * 721 // 760)          # the two buttons at the ends of the player card
 def panel(b): show(); tap(b); time.sleep(3)
 show(); shot("controls"); time.sleep(6); panel(LIST); shot("music")
-tap("Presets"); time.sleep(1.5); shot("presets"); tap("Effects"); time.sleep(1.5); shot("effects"); tap("Trippy"); time.sleep(3); sh(f"input swipe {w//4} {h*75//100} {w//4} {h*48//100} 400"); time.sleep(2); shot("effects_more")
-tap("Settings"); time.sleep(1.5); shot("settings"); tap(mid); time.sleep(1)
-for k in range(3): sh(f"input swipe {w*8//10} {h//3} {w*2//10} {h//3} 120"); time.sleep(4); shot("swipe")
-panel(TUNE); tap("Effects"); time.sleep(1); sh("settings put system user_rotation 1"); time.sleep(5); shot("land_panel"); sh(f"input tap {h//4} {w//2}"); time.sleep(1); shot("land_controls"); time.sleep(5); shot("land")
+tap("Presets"); time.sleep(2); shot("presets"); tap("Neo"); time.sleep(3); shot("neo_top")
+def scroll(k=1):
+    for _ in range(k): sh(f"input swipe {w//4} {h*76//100} {w//4} {h*46//100} 500"); time.sleep(1.5)
+scroll(); shot("neo_mid"); scroll(); shot("neo_scenes")
+for y in (.50, .58, .66): sh(f"input tap {w//4} {int(h * y)}"); time.sleep(9); shot("neo_show")
+scroll(2); shot("neo_end"); tap("Effects"); time.sleep(1.5); shot("effects"); tap("Settings"); time.sleep(1.5); shot("settings"); tap(mid); time.sleep(2); shot("scene_full")
+sh(f"input tap {mid[0]} {mid[1]}"); time.sleep(1); tap("V2"); time.sleep(1.5); shot("switched_to_v1"); time.sleep(6); shot("v1_running"); sh(f"input tap {mid[0]} {mid[1]}"); time.sleep(1); tap("V2"); time.sleep(2); shot("switched_back")
+time.sleep(5); panel(TUNE); tap("Neo"); time.sleep(2); sh("settings put system user_rotation 1"); time.sleep(6); shot("land_neo")
 sh("settings put system user_rotation 0"); time.sleep(3)
 sh("input keyevent HOME"); time.sleep(3); print("media:", re.findall(r"state=PlaybackState.*", sh("dumpsys media_session"))[:2]); sh("cmd statusbar expand-notifications"); time.sleep(2); shot("notification"); sh("cmd statusbar collapse")
 sh(f"am start -n {PKG}/.MainActivity"); time.sleep(5); shot("back"); panel(LIST); tap("Microphone"); time.sleep(4); shot("mic"); tap((int(w * .37), int(h * .522))); time.sleep(4); shot("apps_ask")

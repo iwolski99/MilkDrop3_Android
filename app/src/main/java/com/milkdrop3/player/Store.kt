@@ -25,7 +25,10 @@ object Store {
         "bloom" to .40f, "threshold" to .70f, "brightLimit" to .45f, "chroma" to .35f, "vignette" to .30f, "saturation" to 1.10f, "exposure" to 1f, "grain" to 0f, "beatReact" to 1f,
         "tripMode" to 0f, "tripAmount" to .35f, "tripSpeed" to 1f, "punch" to .50f, "shake" to .25f, "liquid" to .20f, "echo" to .25f, "echoZoom" to .35f, "glitch" to .35f,
         "mirror" to 0f, "mirrorSpin" to .15f, "look" to 0f, "lookAmount" to .8f, "lookOnDrops" to 0f, "rays" to .30f, "raysLength" to .60f, "flare" to .30f, "dof" to .25f,
-        "motionBlur" to .20f, "holo" to .15f, "post" to 1f, "sync" to 1f, "syncBars" to 8f, "syncBlend" to 3f, "cutOnDrops" to 1f, "presetSeconds" to 20f, "lock" to 0f, "quality" to 0f, "fps" to 60f)
+        "motionBlur" to .20f, "holo" to .15f, "post" to 1f, "sync" to 1f, "syncBars" to 8f, "syncBlend" to 3f, "cutOnDrops" to 1f, "presetSeconds" to 20f, "lock" to 0f, "quality" to 0f, "fps" to 60f,
+        // version 2. "v2" is the master switch: at 0 nothing below is used
+        "v2" to 1f, "neoMix" to .35f, "neoSpeed" to 1f, "neoReact" to 1f, "neoReflect" to .35f, "neoHue" to 0f, "neoHueSpeed" to .25f, "neoEnabled" to 32767f, "neoQuality" to 0f,
+        "mode3d" to 0f, "amount3d" to 1f, "speed3d" to 1f, "relief" to .6f, "vj" to 0f, "evolveAuto" to 0f, "mutation" to .45f)
     val v = HashMap<String, Float>()
 
     fun load(c: Context) {
