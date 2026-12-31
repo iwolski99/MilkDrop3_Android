@@ -5,6 +5,7 @@ The classic MilkDrop music visualizer on your phone, with the effects from MilkD
 - 552 MilkDrop presets that change in time with the music
 - Plays your own files (MP3, FLAC, WAV, M4A, OGG and whatever else your phone can decode), reacts to other apps, or listens through the microphone
 - Kaleidoscope, bloom, god rays, color looks, glitch, echo trails, trip layer and more, all adjustable
+- Version 2: 15 Neo scenes (fractals, curved space, 4D shapes, fluid, particles), 3D mode for every preset, Auto VJ and preset breeding. One tap on **V2** in the top bar goes back to version 1
 - Needs Android 10 or newer and a 64-bit phone
 
 **Download:** open the [latest release](../../releases/tag/latest) on your phone and tap `MilkDrop3.apk`.

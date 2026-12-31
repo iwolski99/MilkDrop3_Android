@@ -33,6 +33,8 @@ object Store {
 
     fun load(c: Context) {
         sp = c.getSharedPreferences("md3", Context.MODE_PRIVATE)
+        // the app died while version 2 was starting up: come back in version 1, so it can always be opened
+        if (sp.getBoolean("guard", false)) { fellBack = sp.getFloat("p.v2", 1f) > .5f; sp.edit().putFloat("p.v2", 0f).putBoolean("guard", false).commit() }
         for ((k, d) in defaults) { v[k] = sp.getFloat("p.$k", d); Native.setParam(k, v[k]!!) }
         Native.setParam("seed", (System.currentTimeMillis() % 100000).toFloat())
         shuffle = sp.getBoolean("shuffle", false); loop = sp.getInt("loop", 1); viewList = sp.getInt("viewList", 0); onlyFavs = sp.getBoolean("onlyFavs", false)
@@ -51,6 +53,10 @@ object Store {
     }
     fun set(k: String, x: Float) { v[k] = x; Native.setParam(k, x); sp.edit().putFloat("p.$k", x).apply() }
     fun get(k: String) = v[k] ?: 0f
+    var fellBack = false
+    private var guarded = false
+    /** Marks the risky time in which version 2 prepares its graphics. */
+    fun guard(on: Boolean) { if (on != guarded) { guarded = on; sp.edit().putBoolean("guard", on).commit() } }
     fun saveLists() {
         val a = JSONArray()
         for (p in lists) { val t = JSONArray(); for (x in p.tracks) t.put(JSONObject().put("u", x.uri).put("t", x.title).put("a", x.artist).put("d", x.durMs)); a.put(JSONObject().put("name", p.name).put("tracks", t)) }

@@ -107,14 +107,16 @@ class MainActivity : Activity() {
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); shared(i) }
     override fun onResume() {
-        super.onResume(); gl.onResume(); hideBars()
+        super.onResume(); Store.guard(Store.get("v2") > .5f); gl.onResume(); hideBars(); v2Since = System.currentTimeMillis()
+        if (Store.fellBack) { Store.fellBack = false; root.postDelayed({ say("Version 2 stopped unexpectedly, so this is version 1. Tap V1 to try again.") }, 1500) }
         Core.changed = { refresh() }; Core.say = { say(it) }
         if (micWanted) { micWanted = false; Core.use(Source.MIC) }
         refresh(); root.post(tick)
     }
     private var micWanted = false
+    private var v2Since = 0L
     override fun onPause() {
-        super.onPause(); gl.onPause(); root.removeCallbacks(tick)
+        super.onPause(); gl.onPause(); Store.guard(false); root.removeCallbacks(tick)
         if (Core.source == Source.MIC) { micWanted = true; Core.use(Source.FILES) }      // never listen while nobody is looking
         Core.changed = {}; Core.say = {}
     }
@@ -248,12 +250,13 @@ class MainActivity : Activity() {
     override fun dispatchTouchEvent(e: MotionEvent): Boolean { if (shown) lastTouch = System.currentTimeMillis(); return super.dispatchTouchEvent(e) }
 
     private fun setV2(on: Boolean) {
-        Store.set("v2", if (on) 1f else 0f); say(if (on) "Version 2: Neo scenes, 3D and more" else "Version 1: just like before"); refresh(); if (tab >= 0) keepScroll { openTab(tab) }
+        Store.guard(on); v2Since = System.currentTimeMillis(); Store.set("v2", if (on) 1f else 0f); say(if (on) "Version 2: Neo scenes, 3D and more" else "Version 1: just like before"); refresh(); if (tab >= 0) keepScroll { openTab(tab) }
     }
     private var lastPreset = -999
     private val tick = object : Runnable {
         override fun run() {
             Native.status(st)
+            if (st[12] < 1 && System.currentTimeMillis() - v2Since > 12000) Store.guard(false)
             val p = if (st[8] > 0) -st[8].toInt() else st[0].toInt(); if (p != lastPreset) { lastPreset = p; if (shown) refresh() }
             if (shown) {
                 put(stats, buildString { if (st[1] > 0) append("${st[1].roundToInt()} BPM  •  "); append("${st[2].roundToInt()} fps  •  ${(if (st[15] > 0) minOf(st[15], st[3], st[4]) else minOf(st[3], st[4])).toInt()}p"); if (st[9] > 0 && st[8] < 1) append("  •  3D"); if (st[10] >= 0) append("  •  ${sections[st[10].toInt().coerceIn(0, 4)]}") })
