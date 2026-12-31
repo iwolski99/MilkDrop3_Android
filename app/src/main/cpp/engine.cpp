@@ -446,7 +446,7 @@ namespace Engine
 
         Govern();
         std::lock_guard<std::mutex> l(g_smx);
-        g_st.preset = g_cur; g_st.bpm = g_active && g_bi.confidence > .12f ? g_bi.bpm : 0; g_st.fps = g_fps; g_st.w = w; g_st.h = h; g_st.avg = g_presetAvg; g_st.mirror = Q.mirror; g_st.look = Q.look; g_st.drops = g_drops;
+        g_st.preset = g_cur; g_st.bpm = g_active && g_level > .02f && g_bi.confidence > .12f ? g_bi.bpm : 0; g_st.fps = g_fps; g_st.w = w; g_st.h = h; g_st.avg = g_presetAvg; g_st.mirror = Q.mirror; g_st.look = Q.look; g_st.drops = g_drops;
     }
     Status GetStatus() { std::lock_guard<std::mutex> l(g_smx); return g_st; }
     void Shutdown() { if (g_pm) projectm_destroy(g_pm); g_pm = nullptr; }
